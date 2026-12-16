@@ -20,8 +20,8 @@ import {
   loadSqliteFromArrayBuffer,
   getAllSqliteTables,
   extractBkuTransactions,
-  createDemoArkasDatabase,
 } from './services/arkasSqliteService';
+import { parseArkasExcelOrCsvBuffer } from './services/arkasExcelService';
 import {
   getActiveNeonConnectionInfo,
   initializeNeonSchema,
@@ -56,11 +56,13 @@ export default function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isDbModalOpen, setIsDbModalOpen] = useState(false);
 
-  // State SQLite ARKAS (Client-Side WebAssembly sql.js untuk Table Inspector)
+  // State SQLite ARKAS / Excel BKU (Client-Side untuk Table Inspector)
   const [sqliteDb, setSqliteDb] = useState(null);
   const [sqliteFileInfo, setSqliteFileInfo] = useState(null);
   const [tables, setTables] = useState([]);
   const [loadingSqlite, setLoadingSqlite] = useState(false);
+  const [inspectorNotice, setInspectorNotice] = useState(null);
+  const [excelPreview, setExcelPreview] = useState(null);
 
   // State Cloud Neon PostgreSQL (Sumber Utama Seluruh Data Web)
   const [cloudStatus, setCloudStatus] = useState({
@@ -139,12 +141,40 @@ export default function App() {
     setTables(allTables);
   }, []);
 
-  // Saat pengguna mengunggah file SQLite ARKAS (.db) baru di Modul 1,
-  // baca di memori browser untuk Table Inspector, lalu ekstrak BKU ke Cloud Neon!
+  // Saat pengguna mengunggah file SQLite (.db/.sqlite) atau Excel/CSV (.xlsx/.xls/.csv) di Modul 1
   const handleLoadFileBuffer = async (arrayBuffer, fileName, fileSize) => {
     setLoadingSqlite(true);
+    setInspectorNotice(null);
+    const lowerName = String(fileName || '').toLowerCase();
+    const isSpreadsheet =
+      lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv');
+
     try {
+      if (isSpreadsheet) {
+        const parsed = parseArkasExcelOrCsvBuffer(arrayBuffer, fileName);
+        setSqliteDb(null);
+        setTables([]);
+        setExcelPreview(parsed);
+        setSqliteFileInfo({
+          name: fileName,
+          size: fileSize,
+          loadedAt: new Date().toLocaleTimeString('id-ID'),
+        });
+
+        await syncExtractedBkuToNeon(parsed.extractedBku, fileName, true);
+        await refreshNeonData();
+        setInspectorNotice({
+          type: 'success',
+          title: `Berhasil mengimpor ${parsed.extractedBku.length} transaksi BKU dari "${fileName}"`,
+          message:
+            'Seluruh baris pengeluaran telah disimpan ke tabel bku_arkas di Cloud Neon dan langsung siap dikelompokkan & dicetak SPJ.',
+        });
+        return;
+      }
+
+      // Proses sebagai database SQLite standar via WebAssembly sql.js
       const db = await loadSqliteFromArrayBuffer(arrayBuffer);
+      setExcelPreview(null);
       applySqliteInspectorOnly(db, fileName, fileSize);
 
       let extractedBku = [];
@@ -158,45 +188,72 @@ export default function App() {
         try {
           await syncExtractedBkuToNeon(extractedBku, fileName, true);
           await refreshNeonData();
+          setInspectorNotice({
+            type: 'success',
+            title: `Database SQLite "${fileName}" berhasil dimuat & disinkronkan ke Neon`,
+            message: `Ditemukan ${extractedBku.length} transaksi pengeluaran BKU dan telah disimpan ke Cloud Neon.`,
+          });
         } catch (syncErr) {
-          alert(
-            `File "${fileName}" berhasil dibaca di Table Inspector, namun sinkronisasi ke Neon gagal: ${syncErr.message}`
-          );
+          setInspectorNotice({
+            type: 'warning',
+            title: `File "${fileName}" berhasil dibaca, tetapi sinkronisasi ke Neon gagal`,
+            message: syncErr.message,
+          });
         }
+      } else {
+        setInspectorNotice({
+          type: 'info',
+          title: `Database SQLite "${fileName}" berhasil dibuka di Table Inspector`,
+          message:
+            'Silakan periksa daftar tabel di bawah. Tidak ditemukan kolom BKU pengeluaran otomatis pada tabel kas_umum/bku.',
+        });
       }
     } catch (err) {
-      alert(`Gagal membaca file SQLite ARKAS (${fileName}): ${err.message}`);
+      if (err.code === 'ENCRYPTED_SQLCIPHER') {
+        setInspectorNotice({
+          type: 'encrypted',
+          title: `File "${fileName}" terenkripsi SQLCipher (ARKAS 4 Desktop)`,
+          message: err.message,
+          details: err.details,
+        });
+      } else {
+        setInspectorNotice({
+          type: 'error',
+          title: `Gagal membaca file "${fileName}"`,
+          message: err.message,
+        });
+      }
     } finally {
       setLoadingSqlite(false);
     }
   };
 
-  // Muat Database Simulasi SQLite untuk Table Inspector & sinkronkan ke Neon jika tabel bku_arkas kosong
-  const handleLoadDemoDatabase = useCallback(
-    async (syncToNeon = false) => {
-      setLoadingSqlite(true);
-      try {
-        const db = await createDemoArkasDatabase();
-        applySqliteInspectorOnly(db, 'arkas_4_cloud_neon_sdn7.db', 65536);
-        if (syncToNeon) {
-          const extractedBku = extractBkuTransactions(db);
-          await syncExtractedBkuToNeon(extractedBku, 'Simulasi ARKAS 4 (Cloud Neon)', true);
-          await refreshNeonData();
-        }
-      } catch (err) {
-        console.error('Gagal memuat simulasi SQLite:', err);
-      } finally {
-        setLoadingSqlite(false);
-      }
-    },
-    [applySqliteInspectorOnly, refreshNeonData]
-  );
+  // Simpan satu transaksi BKU input manual langsung ke tabel bku_arkas di Cloud Neon
+  const handleAddManualBku = async (manualItem) => {
+    setLoadingSqlite(true);
+    try {
+      await syncExtractedBkuToNeon([manualItem], 'Input Manual Operator', false);
+      await refreshNeonData();
+      setInspectorNotice({
+        type: 'success',
+        title: `Transaksi "${manualItem.no_bpu}" berhasil ditambahkan ke Cloud Neon`,
+        message: 'Data langsung tersedia pada menu Pengelompokan & Pelengkapan SPJ.',
+      });
+    } catch (err) {
+      setInspectorNotice({
+        type: 'error',
+        title: 'Gagal menyimpan transaksi BKU ke Cloud Neon',
+        message: err.message,
+      });
+    } finally {
+      setLoadingSqlite(false);
+    }
+  };
 
-  // Inisialisasi saat aplikasi dibuka: langsung muat seluruh data dari Cloud Neon
+  // Inisialisasi saat aplikasi dibuka: langsung muat seluruh data dari Cloud Neon (TANPA dummy)
   useEffect(() => {
     refreshNeonData();
-    handleLoadDemoDatabase(false);
-  }, [refreshNeonData, handleLoadDemoDatabase]);
+  }, [refreshNeonData]);
 
   const handleLoginSuccess = ({ username }) => {
     sessionStorage.setItem(AUTH_SESSION_KEY, username);
@@ -613,8 +670,11 @@ export default function App() {
               sqliteFileInfo={sqliteFileInfo}
               tables={tables}
               bkuList={bkuList}
+              excelPreview={excelPreview}
+              inspectorNotice={inspectorNotice}
+              onClearNotice={() => setInspectorNotice(null)}
               onLoadFileBuffer={handleLoadFileBuffer}
-              onLoadDemoDatabase={() => handleLoadDemoDatabase(true)}
+              onAddManualBku={handleAddManualBku}
               onImportSchoolProfile={handleImportSchoolProfile}
               onGoToBkuTab={() => setActiveTab('BKU_GROUPING')}
             />

@@ -60,14 +60,14 @@ export default function PrintPreviewTab({
     const penyedia =
       penyediaList.find((p) => Number(p.id_penyedia) === Number(spj?.id_penyedia)) ||
       penyediaList[0] || {
-        nama_toko: 'CV. Cendana Mitra Media',
-        alamat_toko: 'Jl. Tukad Batanghari No. 88, Denpasar Selatan',
-        npwp: '92.415.778.9-901.000',
-        nama_pemilik: 'I Gede Cendana Putra',
-        jabatan_pemilik: 'Direktur',
-        telepon: '0812-3845-9901',
-        nama_bank: 'BPD Bali',
-        nomor_rekening: '010.02.02.11450-8',
+        nama_toko: '................................',
+        alamat_toko: '................................',
+        npwp: '-',
+        nama_pemilik: '................................',
+        jabatan_pemilik: 'Pemilik / Direktur',
+        telepon: '-',
+        nama_bank: '-',
+        nomor_rekening: '-',
       };
 
     const items =
@@ -159,17 +159,17 @@ export default function PrintPreviewTab({
     nama_dinas: profil?.nama_dinas || 'DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA',
     nama_sekolah: profil?.nama_sekolah || 'SD NEGERI 7 PEDUNGAN',
     npsn: profil?.npsn || '50103069',
-    alamat: profil?.alamat || 'Jl. Pulau Saelus No. 45, Pedungan, Denpasar Selatan',
-    telepon: profil?.telepon || '(0361) 721890',
-    email: profil?.email || 'sdn7pedungan@pendidikan.denpasarkota.go.id',
+    alamat: profil?.alamat || '-',
+    telepon: profil?.telepon || '-',
+    email: profil?.email || '-',
     kota_ttd: profil?.kota_ttd || 'Denpasar',
     tahun_anggaran: profil?.tahun_anggaran || 2027,
-    nama_kepsek: profil?.nama_kepsek || 'I Wayan Sudarma, S.Pd., M.Pd.',
-    nip_kepsek: profil?.nip_kepsek || '19750412 199903 1 006',
-    nama_bendahara: profil?.nama_bendahara || 'Ni Luh Putu Sari Dewi, S.Pd.',
-    nip_bendahara: profil?.nip_bendahara || '19860819 201101 2 012',
-    nama_pemeriksa: profil?.nama_pemeriksa || 'I Made Arya Wibawa, S.Kom.',
-    nip_pemeriksa: profil?.nip_pemeriksa || '19900215 201903 1 004',
+    nama_kepsek: profil?.nama_kepsek || '................................',
+    nip_kepsek: profil?.nip_kepsek || '........................',
+    nama_bendahara: profil?.nama_bendahara || '................................',
+    nip_bendahara: profil?.nip_bendahara || '........................',
+    nama_pemeriksa: profil?.nama_pemeriksa || '................................',
+    nip_pemeriksa: profil?.nip_pemeriksa || '........................',
   };
 
   const handlePrintNow = async () => {

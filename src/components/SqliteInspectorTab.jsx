@@ -6,7 +6,6 @@ import {
   Play,
   Download,
   CheckCircle2,
-  Sparkles,
   Search,
   Terminal,
   ArrowRight,
@@ -19,12 +18,16 @@ import {
   EyeOff,
   ShieldCheck,
   AlertTriangle,
+  FileSpreadsheet,
+  PlusCircle,
+  X,
 } from 'lucide-react';
 import {
   inspectTableRows,
   runCustomSqliteQuery,
   extractSchoolProfileFromArkas,
 } from '../services/arkasSqliteService';
+import { downloadArkasBkuExcelTemplate } from '../services/arkasExcelService';
 
 const REQUIRED_PIN = 'siapbos123';
 
@@ -33,8 +36,11 @@ export default function SqliteInspectorTab({
   sqliteFileInfo,
   tables,
   bkuList,
+  excelPreview,
+  inspectorNotice,
+  onClearNotice,
   onLoadFileBuffer,
-  onLoadDemoDatabase,
+  onAddManualBku,
   onImportSchoolProfile,
   onGoToBkuTab,
 }) {
@@ -53,6 +59,23 @@ export default function SqliteInspectorTab({
   const [customResult, setCustomResult] = useState(null);
   const [sqlError, setSqlError] = useState('');
   const [tableFilter, setTableFilter] = useState('');
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualBku, setManualBku] = useState({
+    no_bpu: 'BPU-01',
+    tanggal_transaksi: new Date().toISOString().slice(0, 10),
+    kode_rekening: '5.1.02.01.01.0024',
+    nama_kegiatan: '03.03 Pelaksanaan Administrasi Kegiatan Sekolah',
+    uraian: '',
+    volume: 1,
+    satuan: 'Paket',
+    harga_satuan: 0,
+    nominal: 0,
+    ppn: 0,
+    pph22: 0,
+    pph23: 0,
+    pajak_daerah: 0,
+    sumber_dana: 'BOSP Reguler',
+  });
   const fileInputRef = useRef(null);
 
   const handleVerifyPin = (e) => {
@@ -66,7 +89,6 @@ export default function SqliteInspectorTab({
     }
   };
 
-  // Tampilkan Gerbang Keamanan PIN apabila belum dibuka
   if (!isUnlocked) {
     return (
       <div className="max-w-xl mx-auto my-6 rounded-3xl border-2 border-amber-300/80 bg-gradient-to-b from-[#fffdf8] via-[#fcf6e6] to-[#f8eed2] shadow-xl overflow-hidden">
@@ -74,7 +96,7 @@ export default function SqliteInspectorTab({
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-amber-800" />
             <span className="text-xs font-extrabold uppercase tracking-wider text-[#16233b]">
-              Proteksi Keamanan Modul 1 — SQLite & Table Inspector
+              Proteksi Keamanan Modul 1 — SQLite & Impor BKU ARKAS
             </span>
           </div>
           <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#16233b] text-amber-300 border border-amber-400/50">
@@ -99,12 +121,12 @@ export default function SqliteInspectorTab({
 
           <div className="space-y-2 max-w-md mx-auto">
             <h2 className="text-xl font-extrabold text-[#16233b]">
-              Pembaca File SQLite ARKAS & Table Inspector
+              Pembaca Database ARKAS & Impor BKU
             </h2>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Menu ini digunakan untuk memuat file database lokal ARKAS 4 (<code className="font-mono">.db</code> /{' '}
-              <code className="font-mono">.sqlite</code>) dan menginspeksi struktur tabel mentah. Masukkan{' '}
-              <strong>PIN Pengaman</strong> untuk membuka akses.
+              Menu ini digunakan untuk memuat file database ARKAS (<code className="font-mono">.db</code> /{' '}
+              <code className="font-mono">.sqlite</code>), mengimpor Excel/CSV BKU ARKAS 4, dan menginspeksi
+              struktur tabel sebelum disinkronkan ke Cloud Neon. Masukkan <strong>PIN Pengaman</strong> untuk membuka akses.
             </p>
           </div>
 
@@ -144,7 +166,7 @@ export default function SqliteInspectorTab({
                 className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#16233b] via-[#1f3154] to-[#16233b] hover:from-[#1f3154] hover:to-[#29406b] text-amber-200 border border-amber-400/60 text-xs font-bold shadow-md transition"
               >
                 <Unlock className="w-4 h-4 text-amber-400" />
-                Buka Modul SQLite Inspector
+                Buka Modul SQLite & Impor
               </button>
               <button
                 type="button"
@@ -195,18 +217,6 @@ export default function SqliteInspectorTab({
     }
   };
 
-  const handleDownloadDemoSqlite = () => {
-    if (!sqliteDb) return;
-    const binaryArray = sqliteDb.export();
-    const blob = new Blob([binaryArray], { type: 'application/x-sqlite3' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'arkas_4_simulasi_sdn7.db';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   const handleExecuteCustomSql = (e) => {
     e.preventDefault();
     if (!sqliteDb || !customSql.trim()) return;
@@ -218,6 +228,30 @@ export default function SqliteInspectorTab({
       setSqlError(err.message || 'Gagal menjalankan kueri SQL.');
       setCustomResult(null);
     }
+  };
+
+  const handleManualSubmit = async (e) => {
+    e.preventDefault();
+    if (!manualBku.uraian.trim() || Number(manualBku.nominal) <= 0) return;
+    await onAddManualBku({
+      ...manualBku,
+      id_item: `MANUAL-${Date.now()}`,
+      volume: Number(manualBku.volume) || 1,
+      harga_satuan: Number(manualBku.harga_satuan) || Number(manualBku.nominal),
+      nominal: Number(manualBku.nominal) || 0,
+      ppn: Number(manualBku.ppn) || 0,
+      pph21: 0,
+      pph22: Number(manualBku.pph22) || 0,
+      pph23: Number(manualBku.pph23) || 0,
+      pajak_daerah: Number(manualBku.pajak_daerah) || 0,
+    });
+    setManualBku((prev) => ({
+      ...prev,
+      uraian: '',
+      nominal: 0,
+      harga_satuan: 0,
+    }));
+    setShowManualForm(false);
   };
 
   const filteredTables = tables.filter((t) =>
@@ -234,7 +268,7 @@ export default function SqliteInspectorTab({
             Akses PIN Terverifikasi
           </span>
           <span className="text-slate-700 font-medium">
-            Modul Pembaca SQLite ARKAS 4 & Table Inspector siap digunakan.
+            Unggah file SQLite tidak terenkripsi (<code className="font-mono">.db</code>) atau Impor Excel/CSV BKU ARKAS 4 ke Cloud Neon.
           </span>
         </div>
         <button
@@ -247,7 +281,63 @@ export default function SqliteInspectorTab({
         </button>
       </div>
 
-      {/* Bagian Atas: Drag & Drop SQLite File + Tombol Simulasi ARKAS 4 */}
+      {/* Notifikasi Diagnostik (Sukses / Error / Deteksi Enkripsi SQLCipher pada arkas.db) */}
+      {inspectorNotice && (
+        <div
+          className={`rounded-2xl border-2 p-4 shadow-sm flex items-start justify-between gap-3 ${
+            inspectorNotice.type === 'success'
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : inspectorNotice.type === 'encrypted'
+              ? 'bg-amber-50 border-amber-400 text-amber-950'
+              : inspectorNotice.type === 'warning'
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : inspectorNotice.type === 'info'
+              ? 'bg-blue-50 border-blue-300 text-blue-950'
+              : 'bg-red-50 border-red-300 text-red-900'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            {inspectorNotice.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs space-y-1.5 leading-relaxed">
+              <div className="font-extrabold text-sm">{inspectorNotice.title}</div>
+              <p>{inspectorNotice.message}</p>
+              {inspectorNotice.type === 'encrypted' && (
+                <div className="mt-2 p-3 rounded-xl bg-white/85 border border-amber-300 space-y-1.5 text-slate-700">
+                  <div className="font-bold text-[#16233b]">
+                    Cara Resmi Memasukkan Data BKU ARKAS 4 ke SiapBosKu:
+                  </div>
+                  <ol className="list-decimal list-inside space-y-1">
+                    <li>
+                      Buka aplikasi <strong>ARKAS 4</strong> → menu <strong>Penatausahaan</strong> → unduh/cetak Laporan <strong>BKU (PDF)</strong>.
+                    </li>
+                    <li>
+                      Konversi PDF BKU ke Excel (<code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code>) atau klik tombol{' '}
+                      <strong>&ldquo;Unduh Template Excel BKU (.xlsx)&rdquo;</strong> di samping lalu isi baris transaksi BKU.
+                    </li>
+                    <li>
+                      Tarik &amp; lepas file <code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code> tersebut di area upload — seluruh transaksi otomatis tersimpan ke database Cloud Neon!
+                    </li>
+                  </ol>
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClearNotice}
+            className="p-1 rounded-lg hover:bg-black/5 shrink-0"
+            title="Tutup pesan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Bagian Atas: Drag & Drop File (SQLite .db atau Excel/CSV BKU) + Panel Aksi */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div
           onDragOver={(e) => {
@@ -266,7 +356,7 @@ export default function SqliteInspectorTab({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".db,.sqlite,.sqlite3,.arkas,*/*"
+            accept=".db,.sqlite,.sqlite3,.arkas,.xlsx,.xls,.csv,*/*"
             onChange={(e) => handleFileChange(e.target.files?.[0])}
             className="hidden"
           />
@@ -275,75 +365,257 @@ export default function SqliteInspectorTab({
           </div>
           <div className="space-y-1.5 text-center sm:text-left flex-1">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-              WebAssembly sql.js (100% Client-Side di Memori Browser)
+              SQLite WebAssembly + Excel/CSV Importer → Cloud Neon
             </div>
             <h3 className="text-base font-bold text-[#16233b]">
-              Tarik & Lepas (Drag & Drop) File Database SQLite ARKAS 4 di Sini
+              Tarik &amp; Lepas File Database (<code className="font-mono">.db</code> / <code className="font-mono">.sqlite</code>) atau Excel BKU (<code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code>)
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Mendukung file database lokal ARKAS (<code className="font-mono bg-amber-50 px-1 rounded">.db</code>,{' '}
-              <code className="font-mono bg-amber-50 px-1 rounded">.sqlite</code>,{' '}
-              <code className="font-mono bg-amber-50 px-1 rounded">arkas.db</code>). File diproses langsung di RAM browser
-              tanpa pernah diunggah ke server mana pun.
+              Mendukung file database SQLite tidak terenkripsi serta file Excel/CSV hasil ekspor BKU ARKAS 4. Data diproses di memori browser lalu disinkronkan langsung ke database Cloud Neon.
             </p>
           </div>
         </div>
 
-        {/* Panel Status File & Tombol Demo */}
+        {/* Panel Status & Aksi Template Excel / Tambah Manual */}
         <div className="rounded-2xl border border-amber-200/90 bg-white/95 p-5 flex flex-col justify-between space-y-4 shadow-sm">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Database SQLite Aktif
+                Status Data BKU Cloud Neon
               </span>
-              {sqliteDb && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Dimuat
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                <Database className="w-3.5 h-3.5" />
+                {bkuList.length} BKU
+              </span>
             </div>
             <div className="mt-2 font-bold text-sm text-[#16233b] truncate">
-              {sqliteFileInfo?.name || 'Belum ada file dimuat'}
+              {sqliteFileInfo?.name || 'Menunggu unggahan file / input BKU'}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {tables.length} Tabel ditemukan • {bkuList.length} Item Pengeluaran BKU
+              {tables.length > 0
+                ? `${tables.length} Tabel SQLite dimuat`
+                : excelPreview
+                ? `Excel: ${excelPreview.extractedBku.length} baris BKU`
+                : 'Database Cloud Neon bersih (tanpa dummy)'}
             </div>
           </div>
 
           <div className="space-y-2">
             <button
               type="button"
-              onClick={onLoadDemoDatabase}
+              onClick={downloadArkasBkuExcelTemplate}
               className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#16233b] via-[#223559] to-[#16233b] hover:from-[#1f3154] hover:to-[#2b436e] text-amber-200 border border-amber-400/50 text-xs font-bold shadow-sm transition"
             >
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              Muat Database Simulasi ARKAS 4
+              <Download className="w-4 h-4 text-amber-400" />
+              Unduh Template Excel BKU (.xlsx)
             </button>
-            {sqliteDb && (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadDemoSqlite}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 hover:bg-amber-50 text-slate-700 text-xs font-semibold transition"
-                  title="Unduh file .db fisik untuk diuji Drag & Drop"
-                >
-                  <Download className="w-3.5 h-3.5 text-amber-700" />
-                  Unduh File .db
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToBkuTab}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition"
-                >
-                  Kelola SPJ ({bkuList.length})
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShowManualForm((v) => !v)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 hover:bg-amber-50 text-slate-700 text-xs font-semibold transition"
+              >
+                <PlusCircle className="w-3.5 h-3.5 text-amber-700" />
+                Input Manual
+              </button>
+              <button
+                type="button"
+                onClick={onGoToBkuTab}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition"
+              >
+                Kelola SPJ ({bkuList.length})
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
+
+      {/* Form Input Manual BKU ke Cloud Neon */}
+      {showManualForm && (
+        <form
+          onSubmit={handleManualSubmit}
+          className="rounded-2xl border-2 border-amber-300 bg-white p-5 space-y-4 text-xs shadow-sm"
+        >
+          <div className="flex items-center justify-between border-b border-amber-200 pb-2.5">
+            <h3 className="text-sm font-extrabold text-[#16233b] flex items-center gap-2">
+              <PlusCircle className="w-4 h-4 text-amber-700" />
+              Tambah Transaksi Pengeluaran BKU Manual ke Cloud Neon
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowManualForm(false)}
+              className="text-slate-400 hover:text-slate-700"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Nomor BPU / Bukti *</label>
+              <input
+                type="text"
+                required
+                value={manualBku.no_bpu}
+                onChange={(e) => setManualBku({ ...manualBku, no_bpu: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Tanggal Transaksi *</label>
+              <input
+                type="date"
+                required
+                value={manualBku.tanggal_transaksi}
+                onChange={(e) => setManualBku({ ...manualBku, tanggal_transaksi: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Kode Rekening *</label>
+              <input
+                type="text"
+                required
+                value={manualBku.kode_rekening}
+                onChange={(e) => setManualBku({ ...manualBku, kode_rekening: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Sumber Dana</label>
+              <select
+                value={manualBku.sumber_dana}
+                onChange={(e) => setManualBku({ ...manualBku, sumber_dana: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+              >
+                <option value="BOSP Reguler">BOSP Reguler</option>
+                <option value="BOSP Kinerja">BOSP Kinerja</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Uraian Belanja *</label>
+              <input
+                type="text"
+                required
+                placeholder="Contoh: Belanja Kertas HVS F4 70gr"
+                value={manualBku.uraian}
+                onChange={(e) => setManualBku({ ...manualBku, uraian: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Volume &amp; Satuan</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="number"
+                  min="1"
+                  value={manualBku.volume}
+                  onChange={(e) => {
+                    const vol = Number(e.target.value) || 1;
+                    setManualBku((prev) => ({
+                      ...prev,
+                      volume: vol,
+                      nominal: vol * (Number(prev.harga_satuan) || 0),
+                    }));
+                  }}
+                  className="w-20 px-2 py-2 rounded-lg border border-slate-300 text-center"
+                />
+                <input
+                  type="text"
+                  value={manualBku.satuan}
+                  onChange={(e) => setManualBku({ ...manualBku, satuan: e.target.value })}
+                  className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="font-bold text-slate-700 block mb-1">Total Nilai Pengeluaran (Rp) *</label>
+              <input
+                type="number"
+                required
+                min="1"
+                value={manualBku.nominal}
+                onChange={(e) => {
+                  const nom = Number(e.target.value) || 0;
+                  const vol = Number(manualBku.volume) || 1;
+                  setManualBku({
+                    ...manualBku,
+                    nominal: nom,
+                    harga_satuan: vol > 0 ? Math.round(nom / vol) : nom,
+                  });
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowManualForm(false)}
+              className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm"
+            >
+              Simpan Transaksi ke Neon
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Pratinjau Hasil Impor Excel / CSV BKU */}
+      {excelPreview && (
+        <div className="rounded-2xl border border-amber-200/90 bg-white overflow-hidden shadow-sm">
+          <div className="px-5 py-4 border-b border-amber-200/70 bg-amber-50/40 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+              <div>
+                <h3 className="text-sm font-bold text-[#16233b]">
+                  Pratinjau Impor Excel/CSV ({excelPreview.sheetName}) — {excelPreview.extractedBku.length} Transaksi BKU Tersinkron
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Menampilkan 10 baris pertama dari {excelPreview.totalRows} baris di file
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-mono">
+                  <th className="py-2.5 px-3 border-r border-slate-200 w-10 text-center">#</th>
+                  {excelPreview.columns.map((col) => (
+                    <th key={col} className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {excelPreview.rawPreview.map((row, idx) => (
+                  <tr key={idx} className="hover:bg-amber-50/40">
+                    <td className="py-2 px-3 border-r border-slate-100 text-center font-mono text-slate-400">
+                      {idx + 1}
+                    </td>
+                    {excelPreview.columns.map((col) => (
+                      <td key={col} className="py-2 px-3 border-r border-slate-100 font-mono text-slate-700 max-w-xs truncate">
+                        {String(row[col] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Banner Deteksi Profil Sekolah di SQLite */}
       {detectedProfile && (
@@ -375,7 +647,7 @@ export default function SqliteInspectorTab({
         </div>
       )}
 
-      {/* Bagian Utama: Daftar Seluruh Tabel & Table Inspector (10 Baris Pertama) */}
+      {/* Bagian Utama: Daftar Seluruh Tabel & Table Inspector (10 Baris Pertama) untuk file SQLite */}
       {sqliteDb && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Sidebar Daftar Tabel */}
@@ -470,7 +742,6 @@ export default function SqliteInspectorTab({
                 </div>
               </div>
 
-              {/* Skema Kolom Badge */}
               {activeTableMeta && (
                 <div className="px-5 py-3 bg-slate-50/80 border-b border-slate-200">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 flex items-center gap-1">
@@ -496,7 +767,6 @@ export default function SqliteInspectorTab({
                 </div>
               )}
 
-              {/* Tabel Data 10 Baris Pertama */}
               <div className="overflow-x-auto">
                 {previewData.columns.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">
@@ -541,7 +811,6 @@ export default function SqliteInspectorTab({
               </div>
             </div>
 
-            {/* Konsol Kueri SQLite Interaktif */}
             <div className="rounded-2xl border border-amber-200/80 bg-white overflow-hidden shadow-sm">
               <div className="px-5 py-3.5 border-b border-slate-200 bg-[#16233b] text-white flex items-center justify-between">
                 <div className="flex items-center gap-2 text-xs font-bold">

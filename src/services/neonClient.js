@@ -306,39 +306,6 @@ export async function initializeNeonSchema(overrideUrl = '') {
   await sql`CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_bpu ON bku_arkas(no_bpu)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_spj_pelengkap_no_bpu ON spj_pelengkap(no_bpu)`;
 
-  const existingProfil = await sql`SELECT COUNT(*)::int AS total FROM profil_sekolah`;
-  if (existingProfil[0]?.total === 0) {
-    await sql`
-      INSERT INTO profil_sekolah (
-        nama_sekolah, npsn, alamat, kelurahan_desa, kecamatan, kabupaten_kota, provinsi,
-        kode_pos, telepon, email, nama_dinas, pemerintah_daerah,
-        nama_kepsek, nip_kepsek, nama_bendahara, nip_bendahara,
-        nama_pemeriksa, nip_pemeriksa, tahun_anggaran, kota_ttd
-      ) VALUES (
-        'SD NEGERI 7 PEDUNGAN',
-        '50103069',
-        'Jl. Pulau Saelus No. 45, Pedungan',
-        'Pedungan',
-        'Denpasar Selatan',
-        'Kota Denpasar',
-        'Bali',
-        '80222',
-        '(0361) 721890',
-        'sdn7pedungan@pendidikan.denpasarkota.go.id',
-        'DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA',
-        'PEMERINTAH KOTA DENPASAR',
-        'I Wayan Sudarma, S.Pd., M.Pd.',
-        '19750412 199903 1 006',
-        'Ni Luh Putu Sari Dewi, S.Pd.',
-        '19860819 201101 2 012',
-        'I Made Arya Wibawa, S.Kom.',
-        '19900215 201903 1 004',
-        2027,
-        'Denpasar'
-      )
-    `;
-  }
-
   const counts = await sql`
     SELECT
       (SELECT COUNT(*)::int FROM profil_sekolah) AS profil_count,

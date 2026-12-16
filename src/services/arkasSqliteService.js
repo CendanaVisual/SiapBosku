@@ -71,9 +71,23 @@ export async function loadSqliteFromArrayBuffer(arrayBuffer) {
   const uint8 = new Uint8Array(arrayBuffer);
   const headerStr = String.fromCharCode(...uint8.slice(0, 15));
   if (headerStr !== 'SQLite format 3') {
-    throw new Error(
-      'Format file bukan database SQLite 3 standar (atau file dalam kondisi terenkripsi). Pastikan Anda memilih file database arkas.db yang valid.'
+    const isPageAligned = arrayBuffer.byteLength % 4096 === 0 || arrayBuffer.byteLength % 1024 === 0;
+    const pageCount4k = Math.floor(arrayBuffer.byteLength / 4096);
+    const hexSample = Array.from(uint8.slice(0, 8))
+      .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+      .join(' ');
+    const err = new Error(
+      isPageAligned
+        ? `File terdeteksi sebagai database SQLite terenkripsi (SQLCipher, ${pageCount4k.toLocaleString('id-ID')} halaman × 4096 byte, header: ${hexSample}). Mesin WebAssembly sql.js tidak dapat mendekripsi file arkas.db tanpa kunci enkripsi internal ARKAS 4.`
+        : `Format file bukan database SQLite 3 standar (header: ${hexSample}). Pastikan Anda memilih file SQLite tidak terenkripsi atau impor laporan BKU melalui Excel (.xlsx) / CSV.`
     );
+    err.code = isPageAligned ? 'ENCRYPTED_SQLCIPHER' : 'INVALID_SQLITE';
+    err.details = {
+      byteLength: arrayBuffer.byteLength,
+      pageCount4k,
+      hexSample,
+    };
+    throw err;
   }
   const SQL = await getSqlJsEngine();
   return new SQL.Database(uint8);
