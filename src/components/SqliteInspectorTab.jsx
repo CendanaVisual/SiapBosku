@@ -176,8 +176,14 @@ export default function SqliteInspectorTab({
 
   const handleFileChange = async (file) => {
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    await onLoadFileBuffer(buffer, file.name, file.size);
+    try {
+      const buffer = await file.arrayBuffer();
+      await onLoadFileBuffer(buffer, file.name, file.size);
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
   };
 
   const handleDrop = async (e) => {

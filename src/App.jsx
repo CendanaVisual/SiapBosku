@@ -140,19 +140,32 @@ export default function App() {
   }, []);
 
   // Saat pengguna mengunggah file SQLite ARKAS (.db) baru di Modul 1,
-  // ekstrak BKU dan langsung simpan/sinkronkan ke tabel bku_arkas di Cloud Neon!
+  // baca di memori browser untuk Table Inspector, lalu ekstrak BKU ke Cloud Neon!
   const handleLoadFileBuffer = async (arrayBuffer, fileName, fileSize) => {
     setLoadingSqlite(true);
     try {
       const db = await loadSqliteFromArrayBuffer(arrayBuffer);
       applySqliteInspectorOnly(db, fileName, fileSize);
-      const extractedBku = extractBkuTransactions(db);
+
+      let extractedBku = [];
+      try {
+        extractedBku = extractBkuTransactions(db);
+      } catch (extractErr) {
+        console.warn('Ekstraksi BKU otomatis dilewati (tabel tetap dapat diinspeksi):', extractErr);
+      }
+
       if (extractedBku.length > 0) {
-        await syncExtractedBkuToNeon(extractedBku, fileName, true);
-        await refreshNeonData();
+        try {
+          await syncExtractedBkuToNeon(extractedBku, fileName, true);
+          await refreshNeonData();
+        } catch (syncErr) {
+          alert(
+            `File "${fileName}" berhasil dibaca di Table Inspector, namun sinkronisasi ke Neon gagal: ${syncErr.message}`
+          );
+        }
       }
     } catch (err) {
-      alert(`Gagal membaca atau menyinkronkan file SQLite ARKAS ke Neon: ${err.message}`);
+      alert(`Gagal membaca file SQLite ARKAS (${fileName}): ${err.message}`);
     } finally {
       setLoadingSqlite(false);
     }

@@ -1,28 +1,81 @@
 import initSqlJs from 'sql.js';
+import bundledWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 
 // ============================================================================
 // LAYANAN PEMBACA SQLITE ARKAS 4 (WebAssembly sql.js di Memori Browser)
 // - Membaca file .db / .sqlite / .arkas lokal tanpa unggah ke server
+// - Memuat sql-wasm.wasm secara aman (bundled Vite asset + fallback lokal & CDN)
 // - Menyediakan Table Inspector (daftar seluruh tabel + 10 baris pertama + kueri SQL)
 // - Mengekstraksi transaksi BKU (Bukti Pengeluaran Uang), kode rekening, & rincian belanja
-// - Menyediakan generator database simulasi ARKAS 4 realistis untuk uji coba instan
 // ============================================================================
 
 let sqlJsPromise = null;
 
+function isValidWasmBinary(buffer) {
+  if (!buffer || buffer.byteLength < 8) return false;
+  const bytes = new Uint8Array(buffer, 0, 4);
+  // Magic number WebAssembly: \0asm (0x00 0x61 0x73 0x6D)
+  return bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d;
+}
+
+async function fetchWasmBinaryWithFallback() {
+  const candidates = [
+    bundledWasmUrl,
+    './sql-wasm.wasm',
+    '/sql-wasm.wasm',
+    'https://cdn.jsdelivr.net/npm/sql.js@1.12.0/dist/sql-wasm.wasm',
+    'https://unpkg.com/sql.js@1.12.0/dist/sql-wasm.wasm',
+  ].filter(Boolean);
+
+  const errors = [];
+  for (const url of candidates) {
+    try {
+      const resp = await fetch(url, { cache: 'force-cache' });
+      if (!resp.ok) {
+        errors.push(`${url} -> HTTP ${resp.status}`);
+        continue;
+      }
+      const buffer = await resp.arrayBuffer();
+      if (!isValidWasmBinary(buffer)) {
+        errors.push(`${url} -> Bukan file WASM valid`);
+        continue;
+      }
+      return buffer;
+    } catch (err) {
+      errors.push(`${url} -> ${err.message}`);
+    }
+  }
+  throw new Error(`Gagal memuat mesin WebAssembly SQLite (sql-wasm.wasm). Detail: ${errors.join(' | ')}`);
+}
+
 export async function getSqlJsEngine() {
   if (!sqlJsPromise) {
-    sqlJsPromise = initSqlJs({
-      // Menggunakan path relatif ./sql-wasm.wasm agar kompatibel dengan GitHub Pages (base: './')
-      locateFile: (file) => `./${file}`,
-    });
+    sqlJsPromise = (async () => {
+      try {
+        const wasmBinary = await fetchWasmBinaryWithFallback();
+        return await initSqlJs({ wasmBinary });
+      } catch (err) {
+        // Reset cache agar percobaan ulang berikutnya bisa berjalan bersih
+        sqlJsPromise = null;
+        throw err;
+      }
+    })();
   }
   return sqlJsPromise;
 }
 
 export async function loadSqliteFromArrayBuffer(arrayBuffer) {
-  const SQL = await getSqlJsEngine();
+  if (!arrayBuffer || arrayBuffer.byteLength < 16) {
+    throw new Error('File kosong atau ukurannya terlalu kecil untuk sebuah database SQLite.');
+  }
   const uint8 = new Uint8Array(arrayBuffer);
+  const headerStr = String.fromCharCode(...uint8.slice(0, 15));
+  if (headerStr !== 'SQLite format 3') {
+    throw new Error(
+      'Format file bukan database SQLite 3 standar (atau file dalam kondisi terenkripsi). Pastikan Anda memilih file database arkas.db yang valid.'
+    );
+  }
+  const SQL = await getSqlJsEngine();
   return new SQL.Database(uint8);
 }
 
@@ -228,7 +281,7 @@ function extractFromKasUmum(db, kasUmumTable, allTables) {
   rows.forEach((r, idx) => {
     const noBpu = String(r.no_bukti || r.no_bpu || r.nomor_bukti || '').trim();
     const idRefBku = Number(r.id_ref_bku ?? 4);
-    const nominal = Number(r.saldo ?? r.nominal ?? r.kredit ?? r.nilai ?? r.jumlah ?? 0);
+    const nominal = Number(r.nominal ?? r.kredit ?? r.pengeluaran ?? r.jumlah ?? r.nilai ?? r.saldo ?? 0);
     const uraian = String(r.uraian || r.keterangan || '').trim();
 
     // Lewati baris penerimaan dana / tarik tunai / bunga bank yang bukan pengeluaran BPU
