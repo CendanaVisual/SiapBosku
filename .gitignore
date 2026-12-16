@@ -17,8 +17,9 @@ dist-ssr
 .env.*
 !.env.example
 
-# Generated WebAssembly binary (copied automatically on predev/prebuild)
+# Generated WebAssembly & PDF.js static assets (copied automatically on predev/prebuild)
 public/sql-wasm.wasm
+public/pdfjs/
 
 # Editor directories and files
 .vscode/*

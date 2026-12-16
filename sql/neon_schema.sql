@@ -1,7 +1,7 @@
 -- ============================================================================
 -- SKEMA DATABASE CLOUD NEON (PostgreSQL) — SIAPBOSKU (SPJ ARKAS 4)
--- Seluruh data aplikasi (Profil, BKU ARKAS, Penyedia, SPJ Pelengkap, Riwayat)
--- dimuat langsung dari database Cloud Neon
+-- Mendukung sinkronisasi langsung dari file PDF output ARKAS 4 (RKAS / BKU),
+-- Excel (.xlsx / .csv), dan SQLite tidak terenkripsi
 -- ============================================================================
 
 -- 1. Tabel Profil Sekolah (Username Login menggunakan NPSN: 50103069)
@@ -26,16 +26,19 @@ CREATE TABLE IF NOT EXISTS profil_sekolah (
   nip_bendahara VARCHAR(50),
   nama_pemeriksa VARCHAR(150),
   nip_pemeriksa VARCHAR(50),
-  tahun_anggaran INTEGER NOT NULL DEFAULT 2027,
+  nama_komite VARCHAR(150),
+  total_anggaran NUMERIC(15, 2) DEFAULT 0,
+  tahun_anggaran INTEGER NOT NULL DEFAULT 2026,
   kota_ttd VARCHAR(100) DEFAULT 'Denpasar',
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
--- 2. Tabel Transaksi BKU ARKAS (Disimpan di Cloud Neon agar seluruh browser memuat data yang sama)
+-- 2. Tabel Transaksi BKU / RKAS ARKAS 4
 CREATE TABLE IF NOT EXISTS bku_arkas (
   id SERIAL PRIMARY KEY,
   id_item VARCHAR(100) UNIQUE NOT NULL,
   no_bpu VARCHAR(100) NOT NULL,
+  no_urut INTEGER DEFAULT 0,
   tanggal_transaksi DATE NOT NULL,
   kode_rekening VARCHAR(100) NOT NULL,
   nama_rekening TEXT,
@@ -52,6 +55,8 @@ CREATE TABLE IF NOT EXISTS bku_arkas (
   pph23 NUMERIC(15, 2) DEFAULT 0,
   pajak_daerah NUMERIC(15, 2) DEFAULT 0,
   sumber_dana VARCHAR(100) DEFAULT 'BOSP Reguler',
+  jenis_belanja VARCHAR(60) DEFAULT 'Belanja Operasi',
+  jenis_dokumen_sumber VARCHAR(60) DEFAULT 'RKAS_PDF',
   sumber_file VARCHAR(200) DEFAULT 'Database Cloud Neon',
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -111,6 +116,13 @@ CREATE TABLE IF NOT EXISTS riwayat_cetak (
   waktu_cetak TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
+ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS nama_komite VARCHAR(150);
+ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS total_anggaran NUMERIC(15, 2) DEFAULT 0;
+ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS no_urut INTEGER DEFAULT 0;
+ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_belanja VARCHAR(60) DEFAULT 'Belanja Operasi';
+ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_dokumen_sumber VARCHAR(60) DEFAULT 'RKAS_PDF';
+
 CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_bpu ON bku_arkas(no_bpu);
+CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_urut ON bku_arkas(no_urut);
 CREATE INDEX IF NOT EXISTS idx_spj_pelengkap_no_bpu ON spj_pelengkap(no_bpu);
 CREATE INDEX IF NOT EXISTS idx_riwayat_cetak_no_bpu ON riwayat_cetak(no_bpu);

@@ -55,7 +55,7 @@ async function main() {
   const dbUrl = normalizeNeonUrl(rawUrl);
   const sql = neon(dbUrl);
 
-  console.log('Menghubungkan ke Neon PostgreSQL dan memastikan skema tabel bersih tersedia...');
+  console.log('Menghubungkan ke Neon PostgreSQL dan memperbarui skema tabel (termasuk kolom ARKAS 4 PDF)...');
 
   await sql`
     CREATE TABLE IF NOT EXISTS profil_sekolah (
@@ -79,7 +79,9 @@ async function main() {
       nip_bendahara VARCHAR(50),
       nama_pemeriksa VARCHAR(150),
       nip_pemeriksa VARCHAR(50),
-      tahun_anggaran INTEGER NOT NULL DEFAULT 2027,
+      nama_komite VARCHAR(150),
+      total_anggaran NUMERIC(15, 2) DEFAULT 0,
+      tahun_anggaran INTEGER NOT NULL DEFAULT 2026,
       kota_ttd VARCHAR(100) DEFAULT 'Denpasar',
       updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
     )
@@ -90,6 +92,7 @@ async function main() {
       id SERIAL PRIMARY KEY,
       id_item VARCHAR(100) UNIQUE NOT NULL,
       no_bpu VARCHAR(100) NOT NULL,
+      no_urut INTEGER DEFAULT 0,
       tanggal_transaksi DATE NOT NULL,
       kode_rekening VARCHAR(100) NOT NULL,
       nama_rekening TEXT,
@@ -106,6 +109,8 @@ async function main() {
       pph23 NUMERIC(15, 2) DEFAULT 0,
       pajak_daerah NUMERIC(15, 2) DEFAULT 0,
       sumber_dana VARCHAR(100) DEFAULT 'BOSP Reguler',
+      jenis_belanja VARCHAR(60) DEFAULT 'Belanja Operasi',
+      jenis_dokumen_sumber VARCHAR(60) DEFAULT 'RKAS_PDF',
       sumber_file VARCHAR(200) DEFAULT 'Database Cloud Neon',
       updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
     )
@@ -169,19 +174,27 @@ async function main() {
     )
   `;
 
+  // Migrasi kolom tambahan aman pada tabel yang sudah ada
+  await sql`ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS nama_komite VARCHAR(150)`;
+  await sql`ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS total_anggaran NUMERIC(15, 2) DEFAULT 0`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS no_urut INTEGER DEFAULT 0`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_belanja VARCHAR(60) DEFAULT 'Belanja Operasi'`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_dokumen_sumber VARCHAR(60) DEFAULT 'RKAS_PDF'`;
+
   await sql`CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_bpu ON bku_arkas(no_bpu)`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_urut ON bku_arkas(no_urut)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_spj_pelengkap_no_bpu ON spj_pelengkap(no_bpu)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_riwayat_cetak_no_bpu ON riwayat_cetak(no_bpu)`;
 
-  const counts = await sql`
-    SELECT
-      (SELECT COUNT(*)::int FROM profil_sekolah) AS profil,
-      (SELECT COUNT(*)::int FROM bku_arkas) AS bku,
-      (SELECT COUNT(*)::int FROM data_penyedia) AS penyedia,
-      (SELECT COUNT(*)::int FROM spj_pelengkap) AS spj,
-      (SELECT COUNT(*)::int FROM riwayat_cetak) AS riwayat
+  const cols = await sql`
+    SELECT table_name, column_name
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name IN ('profil_sekolah', 'bku_arkas')
+      AND column_name IN ('nama_komite', 'total_anggaran', 'no_urut', 'jenis_belanja', 'jenis_dokumen_sumber')
+    ORDER BY table_name, column_name
   `;
-  console.log('Skema Neon siap (tanpa data dummy). Jumlah baris:', counts[0]);
+  console.log('Kolom migrasi ARKAS 4 PDF terverifikasi di Neon:', cols);
 }
 
 main().catch((err) => {

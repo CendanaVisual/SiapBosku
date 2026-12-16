@@ -52,7 +52,8 @@ export default function MasterDataTab({ profil, penyediaList, onRefreshCloud }) 
     nip_bendahara: '',
     nama_pemeriksa: '',
     nip_pemeriksa: '',
-    tahun_anggaran: 2027,
+    nama_komite: '',
+    tahun_anggaran: 2026,
     kota_ttd: 'Denpasar',
   });
 
@@ -256,6 +257,15 @@ export default function MasterDataTab({ profil, penyediaList, onRefreshCloud }) 
                   value={formProfil.nip_bendahara || ''}
                   onChange={(e) => setFormProfil({ ...formProfil, nip_bendahara: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-blue-600 outline-none font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="font-bold text-slate-700 block mb-1">Nama Komite Sekolah</label>
+                <input
+                  type="text"
+                  value={formProfil.nama_komite || ''}
+                  onChange={(e) => setFormProfil({ ...formProfil, nama_komite: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:border-blue-600 outline-none"
                 />
               </div>
             </div>

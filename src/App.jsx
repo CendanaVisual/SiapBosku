@@ -22,6 +22,7 @@ import {
   extractBkuTransactions,
 } from './services/arkasSqliteService';
 import { parseArkasExcelOrCsvBuffer } from './services/arkasExcelService';
+import { parseArkasPdfBuffer } from './services/arkasPdfService';
 import {
   getActiveNeonConnectionInfo,
   initializeNeonSchema,
@@ -63,6 +64,7 @@ export default function App() {
   const [loadingSqlite, setLoadingSqlite] = useState(false);
   const [inspectorNotice, setInspectorNotice] = useState(null);
   const [excelPreview, setExcelPreview] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   // State Cloud Neon PostgreSQL (Sumber Utama Seluruh Data Web)
   const [cloudStatus, setCloudStatus] = useState({
@@ -141,19 +143,58 @@ export default function App() {
     setTables(allTables);
   }, []);
 
-  // Saat pengguna mengunggah file SQLite (.db/.sqlite) atau Excel/CSV (.xlsx/.xls/.csv) di Modul 1
+  // Saat pengguna mengunggah file PDF output ARKAS 4 (.pdf), Excel/CSV (.xlsx/.xls/.csv), atau SQLite (.db/.sqlite)
   const handleLoadFileBuffer = async (arrayBuffer, fileName, fileSize) => {
     setLoadingSqlite(true);
     setInspectorNotice(null);
     const lowerName = String(fileName || '').toLowerCase();
+    const isPdf =
+      lowerName.endsWith('.pdf') ||
+      (arrayBuffer.byteLength >= 4 &&
+        String.fromCharCode(...new Uint8Array(arrayBuffer, 0, 4)) === '%PDF');
     const isSpreadsheet =
       lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.csv');
 
     try {
+      if (isPdf) {
+        const parsed = await parseArkasPdfBuffer(arrayBuffer, fileName);
+        setSqliteDb(null);
+        setTables([]);
+        setExcelPreview(null);
+        setPdfPreview(parsed);
+        setSqliteFileInfo({
+          name: fileName,
+          size: fileSize,
+          loadedAt: new Date().toLocaleTimeString('id-ID'),
+        });
+
+        // Sinkronkan profil sekolah dari PDF (jika terdeteksi) + seluruh baris anggaran/BKU ke Cloud Neon
+        if (parsed.profil && (parsed.profil.nama_sekolah || parsed.profil.npsn)) {
+          const cleanProfil = { ...(profilSekolah || {}) };
+          Object.entries(parsed.profil).forEach(([k, v]) => {
+            if (v !== '' && v !== null && v !== undefined && v !== 0) {
+              cleanProfil[k] = v;
+            }
+          });
+          await saveProfilSekolah(cleanProfil);
+        }
+
+        await syncExtractedBkuToNeon(parsed.extractedBku, fileName, true, parsed.docType);
+        await refreshNeonData();
+
+        setInspectorNotice({
+          type: 'success',
+          title: `PDF ARKAS 4 "${fileName}" berhasil dibaca (${parsed.totalPages} halaman) & disinkronkan ke Neon`,
+          message: `Terdeteksi ${parsed.docLabel}: ${parsed.extractedBku.length} item belanja berhasil disimpan ke tabel bku_arkas dan profil sekolah diperbarui di Cloud Neon.`,
+        });
+        return;
+      }
+
       if (isSpreadsheet) {
         const parsed = parseArkasExcelOrCsvBuffer(arrayBuffer, fileName);
         setSqliteDb(null);
         setTables([]);
+        setPdfPreview(null);
         setExcelPreview(parsed);
         setSqliteFileInfo({
           name: fileName,
@@ -161,7 +202,7 @@ export default function App() {
           loadedAt: new Date().toLocaleTimeString('id-ID'),
         });
 
-        await syncExtractedBkuToNeon(parsed.extractedBku, fileName, true);
+        await syncExtractedBkuToNeon(parsed.extractedBku, fileName, true, 'EXCEL');
         await refreshNeonData();
         setInspectorNotice({
           type: 'success',
@@ -175,6 +216,7 @@ export default function App() {
       // Proses sebagai database SQLite standar via WebAssembly sql.js
       const db = await loadSqliteFromArrayBuffer(arrayBuffer);
       setExcelPreview(null);
+      setPdfPreview(null);
       applySqliteInspectorOnly(db, fileName, fileSize);
 
       let extractedBku = [];
@@ -671,6 +713,7 @@ export default function App() {
               tables={tables}
               bkuList={bkuList}
               excelPreview={excelPreview}
+              pdfPreview={pdfPreview}
               inspectorNotice={inspectorNotice}
               onClearNotice={() => setInspectorNotice(null)}
               onLoadFileBuffer={handleLoadFileBuffer}

@@ -303,7 +303,14 @@ export async function initializeNeonSchema(overrideUrl = '') {
     )
   `;
 
+  await sql`ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS nama_komite VARCHAR(150)`;
+  await sql`ALTER TABLE profil_sekolah ADD COLUMN IF NOT EXISTS total_anggaran NUMERIC(15, 2) DEFAULT 0`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS no_urut INTEGER DEFAULT 0`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_belanja VARCHAR(60) DEFAULT 'Belanja Operasi'`;
+  await sql`ALTER TABLE bku_arkas ADD COLUMN IF NOT EXISTS jenis_dokumen_sumber VARCHAR(60) DEFAULT 'RKAS_PDF'`;
+
   await sql`CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_bpu ON bku_arkas(no_bpu)`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_bku_arkas_no_urut ON bku_arkas(no_urut)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_spj_pelengkap_no_bpu ON spj_pelengkap(no_bpu)`;
 
   const counts = await sql`
@@ -332,7 +339,7 @@ export async function fetchAllCloudData() {
   const sql = getSqlClient();
   const [profilRows, bkuRows, penyediaRows, spjRows, riwayatRows] = await Promise.all([
     sql`SELECT * FROM profil_sekolah ORDER BY id ASC LIMIT 1`,
-    sql`SELECT * FROM bku_arkas ORDER BY tanggal_transaksi ASC, no_bpu ASC, id ASC`,
+    sql`SELECT * FROM bku_arkas ORDER BY no_urut ASC, tanggal_transaksi ASC, no_bpu ASC, id ASC`,
     sql`SELECT * FROM data_penyedia ORDER BY nama_toko ASC`,
     sql`
       SELECT s.*, p.nama_toko, p.alamat_toko, p.npwp, p.nama_pemilik, p.jabatan_pemilik, p.telepon AS telepon_toko, p.nama_bank, p.nomor_rekening
@@ -351,6 +358,7 @@ export async function fetchAllCloudData() {
   const formattedBku = (bkuRows || []).map((r) => ({
     id_item: String(r.id_item || r.id),
     no_bpu: String(r.no_bpu || 'BPU-01'),
+    no_urut: Number(r.no_urut || 0),
     tanggal_transaksi: formatDateOnly(r.tanggal_transaksi),
     kode_rekening: String(r.kode_rekening || ''),
     nama_rekening: String(r.nama_rekening || 'Belanja Barang dan Jasa'),
@@ -367,6 +375,8 @@ export async function fetchAllCloudData() {
     pph23: Number(r.pph23 || 0),
     pajak_daerah: Number(r.pajak_daerah || 0),
     sumber_dana: String(r.sumber_dana || 'BOSP Reguler'),
+    jenis_belanja: String(r.jenis_belanja || 'Belanja Operasi'),
+    jenis_dokumen_sumber: String(r.jenis_dokumen_sumber || 'BKU'),
     sumber_file: String(r.sumber_file || 'Database Cloud Neon'),
   }));
 
@@ -381,10 +391,17 @@ export async function fetchAllCloudData() {
 }
 
 // ============================================================================
-// SINKRONISASI TRANSAKSI BKU DARI FILE SQLITE ARKAS KE TABEL bku_arkas DI NEON
+// SINKRONISASI MASSAL CEPAT TRANSAKSI BKU / RKAS ARKAS 4 KE TABEL bku_arkas NEON
+// Menggunakan jsonb_to_recordset per batch (80 baris) agar ratusan item PDF
+// langsung tersinkron dalam < 1 detik.
 // ============================================================================
 
-export async function syncExtractedBkuToNeon(extractedItems, fileName = 'File SQLite ARKAS', replaceExisting = true) {
+export async function syncExtractedBkuToNeon(
+  extractedItems,
+  fileName = 'File ARKAS',
+  replaceExisting = true,
+  docSourceType = 'ARKAS'
+) {
   if (!extractedItems || extractedItems.length === 0) return 0;
   const sql = getSqlClient();
 
@@ -392,40 +409,92 @@ export async function syncExtractedBkuToNeon(extractedItems, fileName = 'File SQ
     await sql`DELETE FROM bku_arkas`;
   }
 
-  let count = 0;
-  for (let i = 0; i < extractedItems.length; i++) {
-    const item = extractedItems[i];
-    const idItem = String(item.id_item || `ARKAS-${i + 1}`);
-    const tgl = formatDateOnly(item.tanggal_transaksi);
+  const normalizedRows = extractedItems.map((item, i) => ({
+    id_item: String(item.id_item || `ARKAS-${i + 1}`),
+    no_bpu: String(item.no_bpu || `BPU-${String(i + 1).padStart(3, '0')}`),
+    no_urut: Number(item.no_urut ?? i + 1),
+    tanggal_transaksi: formatDateOnly(item.tanggal_transaksi),
+    kode_rekening: String(item.kode_rekening || '5.1.02.01.01.0024'),
+    nama_rekening: String(item.nama_rekening || 'Belanja Barang dan Jasa'),
+    kode_kegiatan: String(item.kode_kegiatan || ''),
+    nama_kegiatan: String(item.nama_kegiatan || 'Kegiatan Sekolah'),
+    uraian: String(item.uraian || ''),
+    volume: Number(item.volume) || 1,
+    satuan: String(item.satuan || 'Paket'),
+    harga_satuan: Number(item.harga_satuan) || 0,
+    nominal: Number(item.nominal) || 0,
+    ppn: Number(item.ppn) || 0,
+    pph21: Number(item.pph21) || 0,
+    pph22: Number(item.pph22) || 0,
+    pph23: Number(item.pph23) || 0,
+    pajak_daerah: Number(item.pajak_daerah) || 0,
+    sumber_dana: String(item.sumber_dana || 'BOSP Reguler'),
+    jenis_belanja: String(item.jenis_belanja || 'Belanja Operasi'),
+    jenis_dokumen_sumber: String(item.jenis_dokumen_sumber || docSourceType),
+    sumber_file: String(fileName),
+  }));
+
+  const CHUNK_SIZE = 80;
+  for (let start = 0; start < normalizedRows.length; start += CHUNK_SIZE) {
+    const chunkJson = JSON.stringify(normalizedRows.slice(start, start + CHUNK_SIZE));
     await sql`
       INSERT INTO bku_arkas (
-        id_item, no_bpu, tanggal_transaksi, kode_rekening, nama_rekening,
+        id_item, no_bpu, no_urut, tanggal_transaksi, kode_rekening, nama_rekening,
         kode_kegiatan, nama_kegiatan, uraian, volume, satuan, harga_satuan,
-        nominal, ppn, pph21, pph22, pph23, pajak_daerah, sumber_dana, sumber_file, updated_at
-      ) VALUES (
-        ${idItem},
-        ${item.no_bpu || `BPU-${i + 1}`},
-        ${tgl},
-        ${item.kode_rekening || '5.1.02.01.01.0024'},
-        ${item.nama_rekening || 'Belanja Barang dan Jasa'},
-        ${item.kode_kegiatan || '03.03'},
-        ${item.nama_kegiatan || 'Pelaksanaan Administrasi Kegiatan Sekolah'},
-        ${item.uraian || ''},
-        ${Number(item.volume) || 1},
-        ${item.satuan || 'Paket'},
-        ${Number(item.harga_satuan) || 0},
-        ${Number(item.nominal) || 0},
-        ${Number(item.ppn) || 0},
-        ${Number(item.pph21) || 0},
-        ${Number(item.pph22) || 0},
-        ${Number(item.pph23) || 0},
-        ${Number(item.pajak_daerah) || 0},
-        ${item.sumber_dana || 'BOSP Reguler'},
-        ${fileName},
+        nominal, ppn, pph21, pph22, pph23, pajak_daerah, sumber_dana,
+        jenis_belanja, jenis_dokumen_sumber, sumber_file, updated_at
+      )
+      SELECT
+        x.id_item,
+        x.no_bpu,
+        x.no_urut,
+        x.tanggal_transaksi::date,
+        x.kode_rekening,
+        x.nama_rekening,
+        x.kode_kegiatan,
+        x.nama_kegiatan,
+        x.uraian,
+        x.volume,
+        x.satuan,
+        x.harga_satuan,
+        x.nominal,
+        x.ppn,
+        x.pph21,
+        x.pph22,
+        x.pph23,
+        x.pajak_daerah,
+        x.sumber_dana,
+        x.jenis_belanja,
+        x.jenis_dokumen_sumber,
+        x.sumber_file,
         CURRENT_TIMESTAMP
+      FROM jsonb_to_recordset(${chunkJson}::jsonb) AS x(
+        id_item text,
+        no_bpu text,
+        no_urut integer,
+        tanggal_transaksi text,
+        kode_rekening text,
+        nama_rekening text,
+        kode_kegiatan text,
+        nama_kegiatan text,
+        uraian text,
+        volume numeric,
+        satuan text,
+        harga_satuan numeric,
+        nominal numeric,
+        ppn numeric,
+        pph21 numeric,
+        pph22 numeric,
+        pph23 numeric,
+        pajak_daerah numeric,
+        sumber_dana text,
+        jenis_belanja text,
+        jenis_dokumen_sumber text,
+        sumber_file text
       )
       ON CONFLICT (id_item) DO UPDATE SET
         no_bpu = EXCLUDED.no_bpu,
+        no_urut = EXCLUDED.no_urut,
         tanggal_transaksi = EXCLUDED.tanggal_transaksi,
         kode_rekening = EXCLUDED.kode_rekening,
         nama_rekening = EXCLUDED.nama_rekening,
@@ -442,12 +511,14 @@ export async function syncExtractedBkuToNeon(extractedItems, fileName = 'File SQ
         pph23 = EXCLUDED.pph23,
         pajak_daerah = EXCLUDED.pajak_daerah,
         sumber_dana = EXCLUDED.sumber_dana,
+        jenis_belanja = EXCLUDED.jenis_belanja,
+        jenis_dokumen_sumber = EXCLUDED.jenis_dokumen_sumber,
         sumber_file = EXCLUDED.sumber_file,
         updated_at = CURRENT_TIMESTAMP
     `;
-    count++;
   }
-  return count;
+
+  return normalizedRows.length;
 }
 
 export async function saveProfilSekolah(profil) {
@@ -475,7 +546,9 @@ export async function saveProfilSekolah(profil) {
         nip_bendahara = ${profil.nip_bendahara || ''},
         nama_pemeriksa = ${profil.nama_pemeriksa || ''},
         nip_pemeriksa = ${profil.nip_pemeriksa || ''},
-        tahun_anggaran = ${Number(profil.tahun_anggaran) || 2027},
+        nama_komite = ${profil.nama_komite || ''},
+        total_anggaran = ${Number(profil.total_anggaran) || 0},
+        tahun_anggaran = ${Number(profil.tahun_anggaran) || 2026},
         kota_ttd = ${profil.kota_ttd || 'Denpasar'},
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ${id}
@@ -488,7 +561,7 @@ export async function saveProfilSekolah(profil) {
         nama_sekolah, npsn, alamat, kelurahan_desa, kecamatan, kabupaten_kota, provinsi,
         kode_pos, telepon, email, nama_dinas, pemerintah_daerah,
         nama_kepsek, nip_kepsek, nama_bendahara, nip_bendahara,
-        nama_pemeriksa, nip_pemeriksa, tahun_anggaran, kota_ttd
+        nama_pemeriksa, nip_pemeriksa, nama_komite, total_anggaran, tahun_anggaran, kota_ttd
       ) VALUES (
         ${profil.nama_sekolah || ''},
         ${profil.npsn || '50103069'},
@@ -508,7 +581,9 @@ export async function saveProfilSekolah(profil) {
         ${profil.nip_bendahara || ''},
         ${profil.nama_pemeriksa || ''},
         ${profil.nip_pemeriksa || ''},
-        ${Number(profil.tahun_anggaran) || 2027},
+        ${profil.nama_komite || ''},
+        ${Number(profil.total_anggaran) || 0},
+        ${Number(profil.tahun_anggaran) || 2026},
         ${profil.kota_ttd || 'Denpasar'}
       )
       RETURNING *

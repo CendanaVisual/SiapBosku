@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   AlertTriangle,
   FileSpreadsheet,
+  FileText,
   PlusCircle,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import {
   extractSchoolProfileFromArkas,
 } from '../services/arkasSqliteService';
 import { downloadArkasBkuExcelTemplate } from '../services/arkasExcelService';
+import { formatRupiah } from '../utils/terbilang';
 
 const REQUIRED_PIN = 'siapbos123';
 
@@ -37,6 +39,7 @@ export default function SqliteInspectorTab({
   tables,
   bkuList,
   excelPreview,
+  pdfPreview,
   inspectorNotice,
   onClearNotice,
   onLoadFileBuffer,
@@ -268,7 +271,7 @@ export default function SqliteInspectorTab({
             Akses PIN Terverifikasi
           </span>
           <span className="text-slate-700 font-medium">
-            Unggah file SQLite tidak terenkripsi (<code className="font-mono">.db</code>) atau Impor Excel/CSV BKU ARKAS 4 ke Cloud Neon.
+            Unggah file PDF Output ARKAS 4 (<code className="font-mono">.pdf</code> RKAS / BKU), Excel/CSV (<code className="font-mono">.xlsx</code>), atau SQLite (<code className="font-mono">.db</code>) ke Cloud Neon.
           </span>
         </div>
         <button
@@ -308,18 +311,17 @@ export default function SqliteInspectorTab({
               {inspectorNotice.type === 'encrypted' && (
                 <div className="mt-2 p-3 rounded-xl bg-white/85 border border-amber-300 space-y-1.5 text-slate-700">
                   <div className="font-bold text-[#16233b]">
-                    Cara Resmi Memasukkan Data BKU ARKAS 4 ke SiapBosKu:
+                    Cara Resmi Memasukkan Data ARKAS 4 ke SiapBosKu (Langsung via PDF!):
                   </div>
                   <ol className="list-decimal list-inside space-y-1">
                     <li>
-                      Buka aplikasi <strong>ARKAS 4</strong> → menu <strong>Penatausahaan</strong> → unduh/cetak Laporan <strong>BKU (PDF)</strong>.
+                      Buka aplikasi <strong>ARKAS 4</strong> → cetak/unduh <strong>Kertas Kerja RKAS (PDF)</strong> atau Laporan <strong>BKU (PDF)</strong> langsung dari aplikasi ARKAS 4.
                     </li>
                     <li>
-                      Konversi PDF BKU ke Excel (<code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code>) atau klik tombol{' '}
-                      <strong>&ldquo;Unduh Template Excel BKU (.xlsx)&rdquo;</strong> di samping lalu isi baris transaksi BKU.
+                      Tarik &amp; lepas file <code className="font-mono">.pdf</code> tersebut langsung ke kotak upload di bawah — SiapBosKu membaca seluruh halaman PDF &amp; menyinkronkannya otomatis ke database Cloud Neon!
                     </li>
                     <li>
-                      Tarik &amp; lepas file <code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code> tersebut di area upload — seluruh transaksi otomatis tersimpan ke database Cloud Neon!
+                      Atau unggah file Excel/CSV (<code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code>) atau gunakan tombol <strong>Input Manual</strong>.
                     </li>
                   </ol>
                 </div>
@@ -356,7 +358,7 @@ export default function SqliteInspectorTab({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".db,.sqlite,.sqlite3,.arkas,.xlsx,.xls,.csv,*/*"
+            accept=".pdf,.xlsx,.xls,.csv,.db,.sqlite,.sqlite3,.arkas,*/*"
             onChange={(e) => handleFileChange(e.target.files?.[0])}
             className="hidden"
           />
@@ -365,13 +367,13 @@ export default function SqliteInspectorTab({
           </div>
           <div className="space-y-1.5 text-center sm:text-left flex-1">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-              SQLite WebAssembly + Excel/CSV Importer → Cloud Neon
+              ARKAS 4 PDF Reader (RKAS &amp; BKU) + Excel/CSV + SQLite → Cloud Neon
             </div>
             <h3 className="text-base font-bold text-[#16233b]">
-              Tarik &amp; Lepas File Database (<code className="font-mono">.db</code> / <code className="font-mono">.sqlite</code>) atau Excel BKU (<code className="font-mono">.xlsx</code> / <code className="font-mono">.csv</code>)
+              Tarik &amp; Lepas File PDF Output ARKAS 4 (<code className="font-mono">.pdf</code>), Excel (<code className="font-mono">.xlsx</code>/<code className="font-mono">.csv</code>), atau SQLite (<code className="font-mono">.db</code>)
             </h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Mendukung file database SQLite tidak terenkripsi serta file Excel/CSV hasil ekspor BKU ARKAS 4. Data diproses di memori browser lalu disinkronkan langsung ke database Cloud Neon.
+              Mendukung langsung file cetak PDF dari ARKAS 4 (<strong>Kertas Kerja RKAS</strong> maupun <strong>Buku Kas Umum / BKU</strong>), file Excel/CSV, serta file SQLite tidak terenkripsi. Seluruh data otomatis disinkronkan ke database Cloud Neon.
             </p>
           </div>
         </div>
@@ -385,18 +387,20 @@ export default function SqliteInspectorTab({
               </span>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
                 <Database className="w-3.5 h-3.5" />
-                {bkuList.length} BKU
+                {bkuList.length} Item
               </span>
             </div>
             <div className="mt-2 font-bold text-sm text-[#16233b] truncate">
-              {sqliteFileInfo?.name || 'Menunggu unggahan file / input BKU'}
+              {sqliteFileInfo?.name || 'Menunggu unggahan file / input data'}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {tables.length > 0
+              {pdfPreview
+                ? `${pdfPreview.docLabel}: ${pdfPreview.extractedBku.length} item (${pdfPreview.totalPages} hal)`
+                : tables.length > 0
                 ? `${tables.length} Tabel SQLite dimuat`
                 : excelPreview
                 ? `Excel: ${excelPreview.extractedBku.length} baris BKU`
-                : 'Database Cloud Neon bersih (tanpa dummy)'}
+                : `${bkuList.length} baris tersimpan di Cloud Neon`}
             </div>
           </div>
 
@@ -568,6 +572,161 @@ export default function SqliteInspectorTab({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Pratinjau Hasil Pembacaan PDF Output ARKAS 4 (Kertas Kerja RKAS / BKU PDF) */}
+      {pdfPreview && (
+        <div className="space-y-4">
+          {/* Ringkasan Profil Sekolah & Total PDF yang Terekstrak */}
+          <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-[#fffdf8] via-[#fbf2d8] to-[#fffdf8] p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-amber-200/80 pb-3 mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-[#16233b] text-amber-300 border border-amber-400/60">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    {pdfPreview.docLabel} • {pdfPreview.totalPages} Halaman
+                  </div>
+                  <h3 className="text-sm font-extrabold text-[#16233b]">
+                    {pdfPreview.profil?.nama_sekolah || 'Satuan Pendidikan'} (NPSN:{' '}
+                    {pdfPreview.profil?.npsn || '-'}) — TA {pdfPreview.profil?.tahun_anggaran || '-'}
+                  </h3>
+                </div>
+              </div>
+              <div className="flex items-center gap-4 text-right">
+                <div>
+                  <div className="text-[11px] text-slate-500">Item Belanja Tersinkron</div>
+                  <div className="text-base font-extrabold text-[#16233b]">
+                    {pdfPreview.extractedBku.length} Baris
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">Total Nilai Anggaran</div>
+                  <div className="text-base font-extrabold text-emerald-700 font-mono">
+                    {formatRupiah(pdfPreview.totalNominal)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {pdfPreview.profil && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="bg-white/85 rounded-xl p-3 border border-amber-200/80">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Kepala Sekolah</div>
+                  <div className="font-bold text-slate-900 mt-0.5">{pdfPreview.profil.nama_kepsek || '-'}</div>
+                  <div className="font-mono text-[11px] text-slate-500">
+                    NIP: {pdfPreview.profil.nip_kepsek || '-'}
+                  </div>
+                </div>
+                <div className="bg-white/85 rounded-xl p-3 border border-amber-200/80">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Bendahara Sekolah</div>
+                  <div className="font-bold text-slate-900 mt-0.5">{pdfPreview.profil.nama_bendahara || '-'}</div>
+                  <div className="font-mono text-[11px] text-slate-500">
+                    NIP: {pdfPreview.profil.nip_bendahara || '-'}
+                  </div>
+                </div>
+                <div className="bg-white/85 rounded-xl p-3 border border-amber-200/80">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Komite &amp; Alamat</div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    Komite: {pdfPreview.profil.nama_komite || '-'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate" title={pdfPreview.profil.alamat}>
+                    {pdfPreview.profil.alamat || '-'}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Table Inspector untuk Hasil Ekstraksi PDF */}
+          <div className="rounded-2xl border border-amber-200/90 bg-white overflow-hidden shadow-sm">
+            <div className="px-5 py-4 border-b border-amber-200/70 bg-amber-50/40 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Table2 className="w-5 h-5 text-amber-700" />
+                <div>
+                  <h3 className="text-sm font-bold text-[#16233b]">
+                    PDF Table Inspector — {pdfPreview.extractedBku.length} Rincian Item Belanja Tersinkron ke Neon
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Menampilkan {Math.min(rowLimit, pdfPreview.extractedBku.length)} dari total{' '}
+                    {pdfPreview.extractedBku.length} rincian komponen belanja ARKAS 4
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500 font-medium">Tampilkan:</span>
+                {[10, 25, 50, pdfPreview.extractedBku.length].map((lim, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setRowLimit(lim)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                      rowLimit === lim
+                        ? 'bg-[#16233b] text-amber-300'
+                        : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {idx === 3 ? 'Semua' : `${lim} Baris`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-[480px]">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 z-10">
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 font-mono">
+                    <th className="py-2.5 px-3 border-r border-slate-200 w-12 text-center">No</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Kode Rekening</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Kode Keg</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200">Uraian Komponen &amp; Kegiatan</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Sumber Dana</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 whitespace-nowrap">Jenis</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Jumlah (Rp)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {pdfPreview.extractedBku.slice(0, rowLimit).map((item, idx) => (
+                    <tr key={item.id_item || idx} className="hover:bg-amber-50/40">
+                      <td className="py-2 px-3 border-r border-slate-100 text-center font-mono text-slate-500">
+                        {item.no_urut || idx + 1}
+                      </td>
+                      <td className="py-2 px-3 border-r border-slate-100 font-mono text-slate-800 whitespace-nowrap">
+                        {item.kode_rekening}
+                      </td>
+                      <td className="py-2 px-3 border-r border-slate-100 font-mono text-slate-700 whitespace-nowrap">
+                        {item.kode_kegiatan || '-'}
+                      </td>
+                      <td className="py-2 px-3 border-r border-slate-100">
+                        <div className="font-semibold text-slate-900">{item.uraian}</div>
+                        <div className="text-[11px] text-slate-500 truncate max-w-md">{item.nama_kegiatan}</div>
+                      </td>
+                      <td className="py-2 px-3 border-r border-slate-100 whitespace-nowrap font-semibold text-blue-800">
+                        {item.sumber_dana}
+                      </td>
+                      <td className="py-2 px-3 border-r border-slate-100 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            item.jenis_belanja === 'Belanja Modal'
+                              ? 'bg-purple-100 text-purple-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {item.jenis_belanja}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                        {formatRupiah(item.nominal)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Pratinjau Hasil Impor Excel / CSV BKU */}
